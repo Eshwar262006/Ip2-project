@@ -5,7 +5,7 @@ const session = require('express-session');
 const path = require('path');
 
 const app = express();
-const PORT = 3005;
+const PORT = 3008;
 
 // ── Database ────────────────────────────────────────────────
 const db = new sqlite3.Database('./waste_management.db');
@@ -27,6 +27,16 @@ db.serialize(() => {
         status TEXT NOT NULL DEFAULT 'Good',
         last_cleaned DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
+
+    // Migration: add last_cleaned column if it doesn't exist (older DBs)
+    db.run(`ALTER TABLE bins ADD COLUMN last_cleaned DATETIME DEFAULT NULL`, err => {
+        if (err && !err.message.includes('duplicate column')) {
+            // Ignore 'duplicate column' error — column already exists
+            console.error('Migration error:', err.message);
+        } else if (!err) {
+            console.log('✅ Migration: last_cleaned column added to bins');
+        }
+    });
 
     db.run(`CREATE TABLE IF NOT EXISTS waste_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -161,10 +171,21 @@ app.delete('/api/bins/:id', isAdmin, (req, res) => {
 });
 
 app.post('/api/bins/:id/clean', isAuth, (req, res) => {
+    // Try with last_cleaned first; fall back if column doesn't exist yet
     db.run('UPDATE bins SET current_fill = 0, status = "Good", last_cleaned = CURRENT_TIMESTAMP WHERE id = ?', [req.params.id], err => {
-        if (err) return res.status(500).json({ error: err.message });
-        db.run('UPDATE alerts SET status = "Resolved" WHERE bin_id = ? AND status = "Active"', [req.params.id]);
-        res.json({ success: true });
+        if (err && err.message.includes('no column named last_cleaned')) {
+            // Fallback: update without last_cleaned
+            db.run('UPDATE bins SET current_fill = 0, status = "Good" WHERE id = ?', [req.params.id], err2 => {
+                if (err2) return res.status(500).json({ error: err2.message });
+                db.run('UPDATE alerts SET status = "Resolved" WHERE bin_id = ? AND status = "Active"', [req.params.id]);
+                res.json({ success: true });
+            });
+        } else if (err) {
+            return res.status(500).json({ error: err.message });
+        } else {
+            db.run('UPDATE alerts SET status = "Resolved" WHERE bin_id = ? AND status = "Active"', [req.params.id]);
+            res.json({ success: true });
+        }
     });
 });
 

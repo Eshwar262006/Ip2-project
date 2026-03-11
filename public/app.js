@@ -43,11 +43,12 @@ function setupDashboard(user) {
     document.querySelectorAll('.admin-only').forEach(el => el.style.display = user.role === 'admin' ? '' : 'none');
     document.querySelectorAll('.staff-only').forEach(el => el.style.display = user.role === 'staff' ? '' : 'none');
 
+    initCharts();
+    
     if (user.role === 'staff') {
         showPage('mytarget');
     } else {
         showPage('overview');
-        initCharts();
     }
 
     loadBins();
@@ -140,7 +141,9 @@ async function register() {
 }
 
 async function logout() {
-    await fetch('/api/logout', { method: 'POST' });
+    try {
+        await fetch('/api/logout', { method: 'POST' });
+    } catch (e) { console.warn('Logout fetch failed', e); }
     if (refreshInt) clearInterval(refreshInt);
     // Reset Leaflet map so it re-initialises on next login
     if (mapInstance) { mapInstance.remove(); mapInstance = null; mapMarkers = {}; }
@@ -166,6 +169,10 @@ function renderBinsGrid(bins) {
         const pDisplay = pct.toFixed(0);
         const colorClass = pct >= 95 ? 'fill-red' : pct >= 80 ? 'fill-red' : pct >= 50 ? 'fill-yellow' : 'fill-green';
         const statusEmojis = { Good: '🟢', Medium: '🟡', Full: '🔴', Critical: '🔴' };
+        const isFull = bin.status === 'Full' || bin.status === 'Critical';
+        const resetBtnStyle = isFull
+            ? 'background:linear-gradient(135deg,#ef4444,#b91c1c);color:#fff;border:none;box-shadow:0 0 10px rgba(239,68,68,0.5);animation:pulse-btn 1.4s ease-in-out infinite;'
+            : 'background:rgba(255,255,255,0.07);color:#94a3b8;border:1px solid rgba(255,255,255,0.15);';
         return `
         <div class="bin-card ${bin.status === 'Critical' ? 'critical' : bin.status === 'Full' ? 'full' : ''}">
             <div class="bin-head">
@@ -183,7 +190,10 @@ function renderBinsGrid(bins) {
                 <div class="progress-fill ${colorClass}" style="width:${pDisplay}%"></div>
             </div>
             <div class="bin-actions">
-                <button class="btn btn-sm btn-success" onclick="markCleaned(${bin.id})">✅ Mark Cleaned</button>
+                <button class="btn btn-sm" style="${resetBtnStyle}padding:.35rem .85rem;border-radius:.5rem;font-size:.8rem;font-weight:700;cursor:pointer;transition:all .2s;"
+                    onclick="resetBin(${bin.id},'${bin.name}')">
+                    🔄 Reset / Empty
+                </button>
                 ${userRole === 'admin' ? `<button class="btn btn-sm btn-danger" onclick="deleteBin(${bin.id})">🗑 Delete</button>` : ''}
             </div>
         </div>`;
@@ -215,6 +225,31 @@ async function deleteBin(id) {
     if (!confirm('Delete this bin?')) return;
     const data = await fetchJSON(`/api/bins/${id}`, 'DELETE');
     if (data.success) { toast('Bin deleted', 'success'); loadBins(); refreshDashStats(); }
+}
+
+async function resetBin(id, name) {
+    if (!confirm(`Empty "${name}" and reset it to 0%?`)) return;
+    try {
+        const res = await fetch(`/api/bins/${id}/clean`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({})
+        });
+        if (res.status === 401) {
+            toast('Session expired — please log in again', 'warning');
+            setTimeout(() => location.reload(), 1500);
+            return;
+        }
+        const data = await res.json();
+        if (data.success) {
+            toast(`🔄 ${name} has been emptied and reset!`, 'success');
+            loadBins(); refreshAlerts(); refreshDashStats();
+        } else {
+            toast('Error: ' + (data.error || 'Could not reset bin'), 'error');
+        }
+    } catch (e) {
+        toast('Network error — is the server running?', 'error');
+    }
 }
 
 async function markCleaned(id) {
@@ -555,12 +590,9 @@ async function exportCSV() {
 
 // ── Global Refresh ────────────────────────────────────
 async function refreshAll() {
-    await Promise.allSettled([
-        refreshDashStats(),
-        refreshLogs(),
-        refreshAlerts(),
-        userRole === 'admin' ? refreshCharts() : refreshMyTarget()
-    ]);
+    const promises = [refreshDashStats(), refreshLogs(), refreshAlerts(), refreshCharts()];
+    if (userRole === 'staff') promises.push(refreshMyTarget());
+    await Promise.allSettled(promises);
     loadBins();
 }
 

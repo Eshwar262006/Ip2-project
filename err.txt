@@ -1,0 +1,1 @@
+Migration error: SQLITE_ERROR: Cannot add a column with non-constant default

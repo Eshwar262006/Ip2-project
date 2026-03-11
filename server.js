@@ -5,7 +5,7 @@ const session = require('express-session');
 const path = require('path');
 
 const app = express();
-const PORT = 3008;
+const PORT = process.env.PORT || 3008;
 
 // ── Database ────────────────────────────────────────────────
 const db = new sqlite3.Database('./waste_management.db');
